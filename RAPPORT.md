@@ -39,7 +39,7 @@ Semgrep a exécuté **57 règles sur 5 fichiers Python**. Les **4 alertes bloqua
 
 #### Preuves à ajouter après correction
 
-- Révocation simulée de la clé : à documenter.
+- Révocation simulée : la clé factice PaperVault est considérée comme révoquée pour le TP. Le code lit `PAPERVAULT_API_KEY` depuis une variable d’environnement. L’exception `.gitleaksignore` vise uniquement l’alerte du commit `bd334d4`.
 - Pipeline vert après correction : à ajouter.
 - Capture des contrôles obligatoires `build-test`, `sast` et `secrets` : à ajouter.
 
