@@ -31,3 +31,18 @@ def test_import_yaml(client):
     assert r.status_code == 201
     assert r.get_json() == {"imported": 2}
     assert len(client.get("/notes").get_json()) == 2
+
+def test_search_with_apostrophe(client):
+    client.post("/notes", json={"title": "L'équipe réseau"})
+    client.post("/notes", json={"title": "Autre note"})
+
+    response = client.get("/notes/search", query_string={"q": "L'équipe"})
+
+    assert response.status_code == 200
+    assert [note["title"] for note in response.get_json()] == ["L'équipe réseau"]
+
+
+def test_import_invalid_yaml(client):
+    response = client.post("/notes/import", data="- title: [note")
+
+    assert response.status_code == 400
