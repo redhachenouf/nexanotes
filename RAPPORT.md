@@ -37,11 +37,13 @@ Semgrep a exécuté **57 règles sur 5 fichiers Python**. Les **4 alertes bloqua
 - Décision : simuler la révocation de la clé, puis lire sa valeur depuis une variable d’environnement.
 - `fetch-depth: 0` récupère tout l’historique Git pour que Gitleaks puisse analyser les anciens commits. `--redact` masque les valeurs détectées dans le log.
 
-#### Preuves à ajouter après correction
+#### Preuves après correction
 
 - Révocation simulée : la clé factice PaperVault est considérée comme révoquée pour le TP. Le code lit `PAPERVAULT_API_KEY` depuis une variable d’environnement. L’exception `.gitleaksignore` vise uniquement l’alerte du commit `bd334d4`.
-- Pipeline vert après correction : à ajouter.
-- Capture des contrôles obligatoires `build-test`, `sast` et `secrets` : à ajouter.
+- Pipeline vert après correction : [CI #10 sur la PR #3](https://github.com/redhachenouf/nexanotes/actions/runs/47842627291). Les trois jobs ont réussi : `build-test` en 33 s, `sast` en 31 s et `secrets` en 8 s.
+- Contrôles obligatoires sur `main` : `build-test`, `sast` et `secrets`.
+
+  ![Les trois checks obligatoires sur main](checks-obligatoires.png)
 
 ## Jour 2 · Dépendances, image et IaC
 
