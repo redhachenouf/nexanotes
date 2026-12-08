@@ -1,0 +1,6 @@
+# Exemple du TP — exception inactive.
+# Motif : si la migration vers Flask 3 était bloquée, le passage à la version
+# corrigée de Werkzeug serait reporté le temps de valider la compatibilité.
+# Responsable : redhachenouf
+# Ticket d'exemple : NEXA-TP3-01
+# CVE-2024-34069 exp:2026-12-15
