@@ -1,0 +1,15 @@
+skip-check:
+  # NEXA-TP4-01 : le groupe de sécurité est fourni comme exemple. Le TP ne crée aucune instance AWS.
+  - CKV2_AWS_5
+
+  # NEXA-TP4-02 : le lab est mono-région et ne prévoit pas de reprise interrégionale.
+  - CKV_AWS_144
+
+  # NEXA-TP4-03 : aucun service du lab ne consomme les événements S3. Les accès au bucket d’exports sont journalisés.
+  - CKV2_AWS_62
+
+  # NEXA-TP4-05 : l’image du lab est chargée localement. Un téléchargement systématique nécessite un registre.
+  - CKV_K8S_15
+
+  # NEXA-TP4-06 : le lab utilise le tag local nexanotes:jour2. Ce contrôle devra être réactivé avec une image publiée et référencée par digest.
+  - CKV_K8S_43

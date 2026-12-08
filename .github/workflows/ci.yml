@@ -109,3 +109,32 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: '1'
+
+  iac:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      - name: Installer Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Installer Checkov
+        run: python -m pip install checkov==3.4.14
+
+      - name: Scanner Terraform et Kubernetes
+        run: |
+          set -o pipefail
+          set -o pipefail
+          terraform_status=0
+          kubernetes_status=0
+
+          checkov -d infra/ --framework terraform --compact --quiet 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || terraform_status=$?
+          checkov -d k8s/ --framework kubernetes --compact --quiet 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || kubernetes_status=$?
+
+          if [ "$terraform_status" -ne 0 ] || [ "$kubernetes_status" -ne 0 ]; then
+            exit 1
+          fi
