@@ -48,6 +48,19 @@ resource "aws_kms_key" "exports" {
   description             = "Chiffrement des exports NexaNotes"
   enable_key_rotation     = true
   deletion_window_in_days = 30
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "EnableAccountIAMPermissions"
+      Effect = "Allow"
+      Principal = {
+        AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+      }
+      Action   = "kms:*"
+      Resource = "*"
+    }]
+  })
 }
 
 resource "aws_s3_bucket" "exports" {
@@ -107,6 +120,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "exports" {
 }
 
 resource "aws_s3_bucket" "access_logs" {
+  # checkov:skip=CKV_AWS_145:NEXA-TP4-04 - SSE-S3 requis pour la reception des journaux d'acces S3.
   bucket_prefix = "nexanotes-access-logs-"
 }
 
@@ -128,6 +142,35 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "access_logs" {
   }
 }
 
+resource "aws_s3_bucket_versioning" "access_logs" {
+  bucket = aws_s3_bucket.access_logs.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "access_logs" {
+  bucket = aws_s3_bucket.access_logs.id
+
+  depends_on = [aws_s3_bucket_versioning.access_logs]
+
+  rule {
+    id     = "retention-journaux"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 90
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+}
+
 resource "aws_s3_bucket_policy" "access_logs" {
   bucket = aws_s3_bucket.access_logs.id
 
@@ -140,7 +183,7 @@ resource "aws_s3_bucket_policy" "access_logs" {
         Service = "logging.s3.amazonaws.com"
       }
       Action   = "s3:PutObject"
-      Resource = "\${aws_s3_bucket.access_logs.arn}/exports/*"
+      Resource = "${aws_s3_bucket.access_logs.arn}/exports/*"
       Condition = {
         ArnLike = {
           "aws:SourceArn" = aws_s3_bucket.exports.arn
