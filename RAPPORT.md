@@ -96,22 +96,50 @@ Les chiffres après correction correspondent aux alertes bloquantes dans le pér
 - `.dockerignore` : exclusion de `.git`, `.venv`, `tests/`, des bases locales `*.db`, des fichiers `.env` et des caches Python.
 - Résultat intermédiaire : après le passage à l’image `slim`, Trivy signalait encore **7 HIGH et 0 CRITICAL** côté Debian. Les dernières alertes portaient sur OpenSSL et `libzstd1`. La mise à jour des paquets concernés a permis au scan de passer.
 - Exception Trivy : `.trivyignore` contient un exemple commenté pour `CVE-2024-34069`, avec le motif, le responsable, le ticket d’exemple `NEXA-TP3-01` et la date d’expiration `2026-12-15`. L’exception est inactive.
-- Pipeline vert après correction : la CI #16 a réussi en **56 s**. `build-test` a réussi en **23 s**, `sca` en **10 s** et `image-scan` en **28 s**. [Voir la CI #16](https://github.com/redhachenouf/nexanotes/actions/runs/48028222168)
+- Pipeline vert après correction : la CI #16 a réussi en **56 s**. `build-test` a réussi en **23 s**, `sca` en **10 s** et `image-scan` en **28 s**. [Voir la CI #16](https://github.com/redhachenouf/nexanotes/actions/runs/47842627291)
 - Avertissement de la CI : `actions/cache`, utilisé pendant les scans, cible Node.js 20. GitHub l’a exécuté sous Node.js 24. Les deux jobs Trivy ont réussi.
-- Contrôles sélectionnés dans la protection de `main` : `build-test`, `sast`, `secrets`, `sca` et `image-scan`.
+- Contrôles obligatoires à la fin du TP 3 : `build-test`, `sast`, `secrets`, `sca` et `image-scan`.
 
   ![Les cinq checks du TP 3 dans la protection de main](checks-obligatoires-tp3.png)
 
 ### TP 4 · Checkov et durcissement de l’IaC
 
-| Dossier analysé | Contrôles en échec avant | Contrôles en échec après |
-|---|---|---|
-| `infra/` — Terraform | À relever | À relever |
-| `k8s/` — Kubernetes | À relever | À relever |
+Le job `iac` utilise Checkov `3.4.14` avec Python 3.12 sur GitHub Actions. Il analyse `infra/` et `k8s/` séparément, publie les résultats dans le résumé du workflow et échoue si l’un des scans échoue. [Voir la PR #5](https://github.com/redhachenouf/nexanotes/pull/5)
 
-- Corrections Terraform et Kubernetes : à compléter.
-- Contrôles écartés dans `.checkov.yaml`, justification et ticket : à compléter.
-- Résultat du job `iac` et ajout aux contrôles obligatoires de `main` : à vérifier.
+#### Résultats avant et après correction
+
+| Scan | Avant correction | Après un premier durcissement | Dernier passage — CI #26 |
+|---|---|---|---|
+| Terraform (`infra/`) | 9 réussis, 12 échecs, 0 ignoré | 36 réussis, 9 échecs, 0 ignoré | **40 réussis, 0 échec, 1 ignoré** |
+| Kubernetes (`k8s/`) | Au moins 9 échecs visibles dans l’extrait initial | 88 réussis, 2 échecs, 0 ignoré | **88 réussis, 0 échec, 0 ignoré affiché** |
+
+Le total initial Kubernetes reste à relever dans le log complet de la CI #19. Le nombre de contrôles Terraform a évolué avec l’ajout de ressources, dont la clé KMS et le bucket de logs. Les règles exclues par `.checkov.yaml` sont filtrées avant le scan. L’exception Terraform déclarée sur une ressource apparaît dans le compteur `Skipped checks`.
+
+#### Corrections Terraform et Kubernetes
+
+- Terraform, groupe de sécurité : le SSH est limité à la plage fournie par la variable `admin_cidr`. Les règles sont décrites et le trafic sortant est limité au port TCP 443.
+- Terraform, bucket d’exports : suppression de l’ACL publique, blocage de l’accès public, chiffrement par une clé KMS avec rotation et politique explicite, versioning et cycle de vie.
+- Terraform, journalisation : les accès au bucket d’exports sont enregistrés dans un bucket privé séparé. Ce bucket a le versioning et une durée de rétention de 90 jours, avec expiration des anciennes versions après 30 jours. Les envois multiparties incomplets sont annulés après 7 jours pour les deux buckets. Cette dernière correction a traité `CKV_AWS_300`.
+- Kubernetes : exécution avec l’UID `10001`, interdiction du mode privilégié et de l’élévation de privilèges, suppression des capacités Linux, profil `RuntimeDefault` et système de fichiers racine en lecture seule. Des limites et demandes CPU et mémoire ainsi que des sondes sur `/health` ont été ajoutées.
+- Kubernetes, réseau et stockage : la `NetworkPolicy` autorise l’accès au port 5000 depuis le même namespace et bloque le trafic sortant. Le lab utilise une seule réplique, avec un volume `emptyDir` temporaire pour SQLite, et une image locale versionnée par le tag `nexanotes:jour2`.
+
+#### Exceptions Checkov
+
+| Contrôle | Référence | Justification |
+|---|---|---|
+| `CKV2_AWS_5` | `NEXA-TP4-01` | Le groupe de sécurité est un exemple. Le TP ne crée aucune instance à laquelle le rattacher. |
+| `CKV_AWS_144` | `NEXA-TP4-02` | Le lab est mono-région et ne prévoit pas de reprise interrégionale. |
+| `CKV2_AWS_62` | `NEXA-TP4-03` | Aucun service du lab ne consomme les notifications d’événements S3. Les accès au bucket d’exports sont journalisés. |
+| `CKV_AWS_145` | `NEXA-TP4-04` | Exception limitée au bucket de destination des journaux, chiffré avec SSE-S3. Le bucket des exports utilise KMS. |
+| `CKV_K8S_15` | `NEXA-TP4-05` | L’image du lab est chargée localement. Un téléchargement systématique nécessiterait un registre. |
+| `CKV_K8S_43` | `NEXA-TP4-06` | Le lab utilise un tag local. Le contrôle devra être réactivé lorsque l’image sera publiée et référencée par digest. |
+
+#### Preuve finale
+
+- La **CI #26** a réussi en **1 min 9 s**, avec **0 échec bloquant** dans les deux scans Checkov. [Voir les exécutions de la PR #5](https://github.com/redhachenouf/nexanotes/pull/5/checks)
+- Checks obligatoires configurés pour `main` : `build-test`, `sast`, `secrets`, `sca`, `image-scan` et `iac`.
+
+  ![Les six checks du TP 4 dans la protection de main](checks-obligatoires-tp4.png)
 
 ## Jour 3 · DAST, SBOM et pipeline complet
 
