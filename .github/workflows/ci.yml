@@ -130,8 +130,8 @@ jobs:
           terraform_status=0
           kubernetes_status=0
 
-          checkov -d infra/ --framework terraform --compact || terraform_status=$?
-          checkov -d k8s/ --framework kubernetes --compact || kubernetes_status=$?
+          checkov -d infra/ --framework terraform --compact --quiet || terraform_status=$?
+          checkov -d k8s/ --framework kubernetes --compact --quiet || kubernetes_status=$?
 
           if [ "$terraform_status" -ne 0 ] || [ "$kubernetes_status" -ne 0 ]; then
             exit 1
