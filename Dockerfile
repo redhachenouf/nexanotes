@@ -13,6 +13,11 @@ ENV PATH="/opt/venv/bin:${PATH}" \
 
 WORKDIR /app
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        libssl3t64 libzstd1 openssl openssl-provider-legacy \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN mkdir -p /data && chown 10001:10001 /data
 
 COPY --from=build /opt/venv /opt/venv
