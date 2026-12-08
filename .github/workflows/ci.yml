@@ -128,6 +128,7 @@ jobs:
       - name: Scanner Terraform et Kubernetes
         run: |
           set -o pipefail
+          set -o pipefail
           terraform_status=0
           kubernetes_status=0
 
