@@ -47,9 +47,64 @@ Semgrep a exécuté **57 règles sur 5 fichiers Python**. Les **4 alertes bloqua
 
 ## Jour 2 · Dépendances, image et IaC
 
-- Nombre de CVE HIGH/CRITICAL avant / après (`trivy fs`, `trivy image`) : à compléter.
-- Exceptions déclarées (`.trivyignore`) et justification : à compléter.
-- Contrôles Checkov en échec avant / après, suppressions justifiées : à compléter.
+### TP 3 · Scans Trivy
+
+- Première exécution : `build-test`, `sast` et `secrets` ont réussi. `sca` et `image-scan` ont échoué après avoir détecté des vulnérabilités HIGH ou CRITICAL avec un correctif disponible. [CI sur la PR #4](https://github.com/redhachenouf/nexanotes/actions/runs/48024818934)
+- Action Trivy épinglée à un SHA : ce réglage fixe le commit exact de l’action utilisé par le pipeline. Un tag peut être déplacé vers un autre commit.
+
+#### Nombre de CVE HIGH et CRITICAL avant et après correction
+
+| Scan | HIGH avant | CRITICAL avant | Total avant | HIGH après | CRITICAL après |
+|---|---:|---:|---:|---|---|
+| Dépendances du dépôt (`sca`) | 5 | 1 | 6 | À relever | À relever |
+| Image Docker — paquets Debian | 126 | 2 | 128 | À relever | À relever |
+| Image Docker — paquets Python | 11 | 1 | 12 | À relever | À relever |
+| **Image Docker — total (`image-scan`)** | **137** | **3** | **140** | À relever | À relever |
+
+#### Alertes sur les dépendances du dépôt
+
+| Bibliothèque | CVE | Gravité | Version installée | Correctif indiqué par Trivy |
+|---|---|---|---|---|
+| Flask | `CVE-2023-30861` | HIGH | `2.2.2` | `2.2.5` ou `2.3.2` selon la branche |
+| Gunicorn | `CVE-2024-1135` | HIGH | `20.0.4` | `22.0.0` |
+| Gunicorn | `CVE-2024-6827` | HIGH | `20.0.4` | `22.0.0` |
+| PyYAML | `CVE-2020-14343` | CRITICAL | `5.3.1` | `5.4` |
+| Werkzeug | `CVE-2023-25577` | HIGH | `2.2.2` | `2.2.3` |
+| Werkzeug | `CVE-2024-34069` | HIGH | `2.2.2` | `3.0.3` |
+
+#### Alertes supplémentaires dans l’image Docker
+
+- Debian : **128 alertes**, dont **126 HIGH** et **2 CRITICAL**. Les lignes du journal détaillent les paquets touchés et les versions corrigées. [Journal du scan de l’image](https://github.com/redhachenouf/nexanotes/actions/runs/48024818934/job/147335048308?pr=4)
+- Python : les six alertes relevées par `sca` apparaissent aussi dans l’image. Trivy trouve en plus six alertes HIGH sur `urllib3` 1.26.20, une dépendance indirecte installée dans l’image.
+
+| Bibliothèque | CVE | Gravité | Version installée | Correctif indiqué par Trivy |
+|---|---|---|---|---|
+| urllib3 | `CVE-2025-66418` | HIGH | `1.26.20` | `2.6.0` |
+| urllib3 | `CVE-2025-66471` | HIGH | `1.26.20` | `2.6.0` |
+| urllib3 | `CVE-2026-21441` | HIGH | `1.26.20` | `2.6.3` |
+| urllib3 | `CVE-2026-44431` | HIGH | `1.26.20` | `2.7.0` |
+| urllib3 | `CVE-2026-97687` | HIGH | `1.26.20` | `2.8.0` |
+| urllib3 | `CVE-2026-97689` | HIGH | `1.26.20` | `2.8.0` |
+
+#### Corrections et preuves à compléter
+
+- Politique de sécurité (`SECURITY-POLICY.md`) : à rédiger.
+- Mise à jour des dépendances et résultat de `pytest` : à compléter.
+- Durcissement du Dockerfile et ajout de `.dockerignore` : à compléter.
+- Exception datée pour `CVE-2024-34069` dans `.trivyignore` : à documenter.
+- Résultats de `sca` et `image-scan` après correction : à relever.
+- Contrôles `sca` et `image-scan` obligatoires sur `main` : à vérifier.
+
+### TP 4 · Checkov et durcissement de l’IaC
+
+| Dossier analysé | Contrôles en échec avant | Contrôles en échec après |
+|---|---|---|
+| `infra/` — Terraform | À relever | À relever |
+| `k8s/` — Kubernetes | À relever | À relever |
+
+- Corrections Terraform et Kubernetes : à compléter.
+- Contrôles écartés dans `.checkov.yaml`, justification et ticket : à compléter.
+- Résultat du job `iac` et ajout aux contrôles obligatoires de `main` : à vérifier.
 
 ## Jour 3 · DAST, SBOM et pipeline complet
 
