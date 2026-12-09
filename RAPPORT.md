@@ -343,3 +343,18 @@ a bloqué la PR en 49 secondes. Le job `build-test` a réussi. Les jobs `sast`,
 `secrets`, `sca`, `iac` et `pipeline-ok` ont échoué. Le scan SCA a compté
 un résultat MEDIUM et un CRITICAL, dont un seul bloquant. La construction de
 l'image, son scan, la SBOM et ZAP ont été ignorés. Aucune image n'a été publiée.
+
+### TP 7 - Blocage de l’image root (CI #49)
+
+Les échecs de la première vague ont empêché le job habituel `image-scan`
+de démarrer sur la PR #10. Le job indépendant `tp7-image-temoin` a donc
+testé la même matrice Trivy sur deux images contenant uniquement du texte.
+
+Avec le contrôle de configuration activé, Trivy n’a signalé aucune alerte
+`DS-0002` pour l’UID `10001`. Pour l’image `root.tar`, il a détecté
+`DS-0002` en sévérité `HIGH`. La matrice a bloqué le job avec le code `1`.
+
+[Voir la preuve dans la CI #49](https://github.com/redhachenouf/nexanotes/actions/runs/48314067997/job/148338623588#step:8:55).
+
+La [PR de test #10](https://github.com/redhachenouf/nexanotes/pull/10)
+a été fermée sans fusion. La branche distante `piege` a ensuite été supprimée.
