@@ -302,3 +302,20 @@ Image publiée par le job `publish` :
 
 Le SHA-256 de l’archive `image.tar` utilisée par les jobs est
 `714045b05679d46b4924193558dabd123f132ea7922ef02c6df5af1dd14f6cd2`.
+
+### TP 7 - Test de blocage (CI #43)
+
+Sur la [PR de test #10](https://github.com/redhachenouf/nexanotes/pull/10),
+le commit `6d22698` ajoute une clé fictive et un fichier de dépendances de test.
+La [CI #43](https://github.com/redhachenouf/nexanotes/actions/runs/48304412113)
+montre les résultats suivants.
+
+| Contrôle | Résultat observé |
+|---|---|
+| `secrets` | Gitleaks détecte une clé fictive avec la règle `generic-api-key` dans `tp7-fixtures/partner.py`, ligne 1. Le journal masque sa valeur. |
+| `sca` | Trivy détecte `CVE-2020-14343` sur `pyyaml==5.3.1`. La sévérité est `CRITICAL` et la version corrigée indiquée est `5.4`. |
+| `pipeline-ok` | Le contrôle final échoue. La protection de `main` bloque la fusion. |
+
+Les jobs `build-test`, `sast` et `iac` ont réussi. Les échecs de la première
+vague ont empêché la construction de l’image et les étapes `image-scan`,
+`sbom` et `dast`. Le job `publish` est réservé aux push sur `main`.
