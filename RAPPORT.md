@@ -147,3 +147,58 @@ Le total initial Kubernetes reste à relever dans le log complet de la CI #19. L
 - SBOM : nombre de composants, dont transitifs, et composant le plus surprenant : à compléter.
 - Branche piège : quel job a arrêté chaque faille ?
 - Mini-audit : non-conformités trouvées et corrections proposées : à compléter.
+### TP 5 - Observation ZAP (CI #30)
+
+Sur la PR #6, ZAP 2.17.1 a relevé 3 types d’alertes et 8 occurrences avant correction. Aucune alerte de gravité élevée. Le rapport HTML ne donne pas la confiance de ces alertes.
+
+| Règle | Alerte | Risque | Occurrences | Correction envisagée |
+|---|---|---|---:|---|
+| 10038 | Content-Security-Policy absent | Moyen | 2 | Définir une CSP restrictive sur toutes les réponses. |
+| 10063 | Permissions-Policy absent | Faible | 3 | Désactiver la caméra, le micro et la géolocalisation, inutiles pour NexaNotes. |
+| 10049 | Réponse pouvant être mise en cache | Informatif | 3 | Vérifier les données renvoyées et utiliser Cache-Control: no-store pour les notes privées. |
+
+Les URL citées sont /, /robots.txt et /sitemap.xml. ZAP indique 100 % de réponses HTTP 4xx. Les routes /health et /notes ne figurent pas dans les alertes. Les règles 10020 et 10021 seront bloquantes au prochain passage. Aucune alerte de ces deux types ne figure dans ce premier rapport.
+
+### TP 5 - Blocage ZAP (CI #31)
+
+Sur la PR #6, le premier scan en mode observation a réussi lors de
+l’exécution #30. Après le passage en mode bloquant, le job `dast`
+de l’exécution #31 a échoué avec le code de sortie `1`. Le rapport
+`zap-bloquant` recense trois types d’alertes avant correction.
+
+| Règle ZAP | Constat | Risque | Confiance | Occurrences | Correction |
+|---|---|---|---|---:|---|
+| 10038 | En-tête Content-Security-Policy absent | Moyen | Élevée | 2 | Définir une politique CSP adaptée à l’API. |
+| 10063 | En-tête Permissions-Policy absent | Faible | Moyenne | 3 | Désactiver la caméra, le microphone et la géolocalisation, inutiles pour NexaNotes. |
+| 10049 | Réponses pouvant être mises en cache | Informatif | Moyenne | 3 | Envoyer `Cache-Control: no-store` pour éviter la conservation des réponses de l’API. |
+
+La règle bloquante 10038 concernait `/` et `/sitemap.xml`. Ces deux URL
+renvoient une erreur 404 dans NexaNotes. Le correctif ajoute donc les
+en-têtes au niveau de Flask pour couvrir aussi les réponses d’erreur.
+Il ajoute également `X-Frame-Options: DENY` et
+`X-Content-Type-Options: nosniff`.
+
+Le test vérifie les en-têtes sur deux réponses HTTP 200 (`/health` et
+`/notes`) et deux réponses HTTP 404 (`/` et `/sitemap.xml`).
+
+### TP 5 - Résultat après correction (CI #32)
+
+Après le [correctif Flask `508bfd6`](https://github.com/redhachenouf/nexanotes/commit/508bfd6),
+la CI de la [PR #6](https://github.com/redhachenouf/nexanotes/pull/6) a réussi en
+**2 min 24 s**. Les règles bloquantes de ZAP sont restées actives.
+
+| Signalement ZAP | Avant · CI #31 | Après · CI #32 |
+|---|---:|---:|
+| `10038-1` · En-tête Content-Security-Policy absent | 2 occurrences | 0 |
+| `10063-1` · En-tête Permissions-Policy absent | 3 occurrences | 0 |
+| `10049-3` · Réponse pouvant être mise en cache | 3 occurrences | 0 |
+| `10049-1` · Réponse non stockable en cache | 0 | 2 occurrences |
+
+Le rapport final ne contient aucune alerte de risque élevé, moyen ou faible.
+Le seul signalement est informatif. Sur `/` et `/robots.txt`, ZAP a relevé
+la directive `no-store`, ajoutée pour empêcher la mise en cache des réponses.
+
+Le scan final a observé deux URL, toutes deux en erreur HTTP 4xx.
+Sa couverture est donc limitée. Le test pytest complète cette vérification
+en contrôlant aussi les en-têtes sur deux routes qui répondent en HTTP 200,
+`/health` et `/notes`.
