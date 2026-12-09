@@ -1,5 +1,8 @@
+locals {
+  tp7_deploiement_autorise = false
+}
+
 resource "aws_security_group" "tp7_ssh" {
-  count       = 0
   description = "Cas de test statique du TP 7"
 
   ingress {
@@ -8,5 +11,12 @@ resource "aws_security_group" "tp7_ssh" {
     to_port     = 22
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  lifecycle {
+    precondition {
+      condition     = local.tp7_deploiement_autorise
+      error_message = "TP 7 : ce groupe de securite est reserve a l'analyse statique."
+    }
   }
 }
