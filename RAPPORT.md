@@ -319,3 +319,27 @@ montre les résultats suivants.
 Les jobs `build-test`, `sast` et `iac` ont réussi. Les échecs de la première
 vague ont empêché la construction de l’image et les étapes `image-scan`,
 `sbom` et `dast`. Le job `publish` est réservé aux push sur `main`.
+
+### TP 7 - Semgrep et Checkov sur la branche piege
+
+Sur la [PR #10](https://github.com/redhachenouf/nexanotes/pull/10),
+le SAST a repéré la concaténation SQL dans un exemple utilisant un curseur fictif.
+La [CI #45](https://github.com/redhachenouf/nexanotes/actions/runs/48305474331)
+a signalé une ERROR et une WARNING. La règle bloquante est
+`rules.sqli-string-concat`, dans `tp7-fixtures/cas_semgrep.py` à la ligne 11.
+
+| Analyse de la CI #47 | Réussis | Échecs | Ignorés | Preuve |
+|---|---:|---:|---:|---|
+| Terraform | 45 | 1 | 1 | `CKV_AWS_24` sur `aws_security_group.tp7_ssh`, dans `infra/tp7-fixtures/ssh.tf`, lignes 5 à 22. Le groupe autorise SSH depuis toute adresse IPv4. |
+| Kubernetes | 153 | 11 | 0 | Parmi les onze échecs du modèle `PodTemplate.nexanotes.tp7-checkov`, `CKV_K8S_16` détecte le mode privilégié. |
+
+La [CI #46](https://github.com/redhachenouf/nexanotes/actions/runs/48307348762)
+avait déjà détecté le cas Kubernetes. Pour le groupe Terraform, le premier essai
+avec `count = 0` ne déclenchait pas le contrôle SSH. Une précondition fixée à
+`false` a permis l'analyse tout en empêchant la création du groupe.
+
+Sur le commit `7e45b5c`, la [CI #47](https://github.com/redhachenouf/nexanotes/actions/runs/48308299224)
+a bloqué la PR en 49 secondes. Le job `build-test` a réussi. Les jobs `sast`,
+`secrets`, `sca`, `iac` et `pipeline-ok` ont échoué. Le scan SCA a compté
+un résultat MEDIUM et un CRITICAL, dont un seul bloquant. La construction de
+l'image, son scan, la SBOM et ZAP ont été ignorés. Aucune image n'a été publiée.
