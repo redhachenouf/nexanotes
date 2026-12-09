@@ -9,13 +9,15 @@ permissions:
   contents: read
 
 jobs:
+  # Vague 1 : contrôles indépendants sur le dépôt.
   build-test:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Récupérer le code
+      - &checkout
+        name: Récupérer le code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+        with:
+          persist-credentials: false
       - name: Installer Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -24,129 +26,239 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
-
-      - name: Installer les dépendances
-        run: python -m pip install -r requirements-dev.txt
-
-      - name: Lancer les tests
-        run: pytest -q
-
-      - name: Construire l’image Docker
-        run: docker build -t nexanotes:${{ github.sha }} .
+      - run: python -m pip install -r requirements-dev.txt
+      - run: pytest -q
 
   sast:
     runs-on: ubuntu-latest
     container: semgrep/semgrep
-
     permissions:
       contents: read
       security-events: write
-
     steps:
-      - name: Récupérer le code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Analyser le code avec Semgrep
-        run: >
-          semgrep scan --config p/python --config rules/
-          --severity ERROR --error
-          --sarif --output semgrep.sarif
-
+      - *checkout
+      - name: Analyser le code et appliquer le seuil Semgrep
+        run: |
+          set -eu
+          semgrep scan --config p/python --config rules/ --json --output semgrep.json --sarif-output=semgrep.sarif
+          python3 - <<'PY'
+          import json, sys
+          from collections import Counter
+          with open("semgrep.json", encoding="utf-8") as f:
+              findings = json.load(f)["results"]
+          levels = Counter(f["extra"]["severity"].upper() for f in findings)
+          print("Semgrep :", dict(levels))
+          for f in findings:
+              if f["extra"]["severity"].upper() in {"ERROR", "HIGH", "CRITICAL"}:
+                  print(f'{f["check_id"]} — {f["path"]}, ligne {f["start"]["line"]}')
+          sys.exit(int(any(levels[s] for s in ("ERROR", "HIGH", "CRITICAL"))))
+          PY
       - name: Publier le rapport Semgrep
-        if: always()
+        if: ${{ !cancelled() && hashFiles('semgrep.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: semgrep.sarif
 
   secrets:
     runs-on: ubuntu-latest
-
     steps:
       - name: Récupérer tout l’historique Git
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
+          persist-credentials: false
       - name: Rechercher les secrets avec Gitleaks
         run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 \
+          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.28.0 \
             git /repo --redact -v
 
   sca:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Récupérer le code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Scanner les dépendances
+      - *checkout
+      - name: Inventorier les vulnérabilités des dépendances
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: '1'
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          list-all-pkgs: true
+          format: json
+          output: ${{ runner.temp }}/trivy.json
+          exit-code: '0' # L'étape suivante applique la matrice, y compris les KEV.
+      - &trivy_gate
+        name: Appliquer la matrice Trivy et vérifier les CVE du catalogue CISA KEV
+        shell: bash
+        run: |
+          set -euo pipefail
+          kev="$RUNNER_TEMP/kev.json"
+          # Le miroir officiel sert aussi si le site renvoie une page HTML.
+          get_catalogue() {
+            curl -fsSL --retry 2 --max-time 40 "$1" -o "$kev" &&
+              jq -e '(.vulnerabilities | type == "array" and length > 0) and (.catalogVersion | type == "string")' "$kev" >/dev/null
+          }
+          get_catalogue https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json ||
+            get_catalogue https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json
+          python3 - "$RUNNER_TEMP/trivy.json" "$kev" <<'PY'
+          import json, os, re, sys, urllib.request
+          from collections import Counter
+          from functools import lru_cache
+          from pathlib import Path
+          scan, feed = [json.loads(Path(x).read_text()) for x in sys.argv[1:]]
+          kev = {x["cveID"].upper() for x in feed["vulnerabilities"]}
+          if not kev or scan.get("SchemaVersion") != 2 or not scan.get("Results"):
+              sys.exit("Rapport Trivy ou catalogue KEV incomplet.")
+          @lru_cache(maxsize=None)
+          def aliases(identifier):
+              # OSV associe les avis GHSA à leurs alias CVE.
+              with urllib.request.urlopen("https://api.osv.dev/v1/vulns/" + identifier, timeout=20) as r:
+                  return set(json.load(r).get("aliases", []))
+          counts, blocks = Counter(), []
+          for target in scan["Results"]:
+              for v in target.get("Vulnerabilities") or []:
+                  ident, sev = v["VulnerabilityID"].upper(), v["Severity"].upper()
+                  counts[sev] += 1
+                  ids = {ident, *(v.get("VendorIDs") or []), *(v.get("Aliases") or [])}
+                  if re.fullmatch(r"GHSA-[A-Z0-9-]+", ident) and not any(x.startswith("CVE-") for x in ids):
+                      ids.update(aliases("GHSA-" + ident[5:].lower()))
+                  known = sorted(ids & kev)
+                  if known or sev == "CRITICAL" or (sev == "HIGH" and (v.get("FixedVersion") or "").strip()):
+                      blocks.append((ident, v.get("PkgName", ""), sev, v.get("FixedVersion") or "—", ",".join(known) or "—"))
+              for item in target.get("Secrets") or []:
+                  blocks.append((item["RuleID"], target.get("Target", ""), "SECRET", "—", "—"))
+              for item in target.get("Misconfigurations") or []:
+                  if item.get("Status") == "FAIL" and item["Severity"] in {"HIGH", "CRITICAL"}:
+                      blocks.append((item["ID"], target.get("Target", ""), item["Severity"], "—", "—"))
+          print("ID / paquet ou cible / niveau / correctif / KEV")
+          for item in blocks:
+              print(" | ".join(item))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              print("### Trivy", file=f)
+              print(f"- Vulnérabilités par niveau : {dict(counts)}", file=f)
+              print(f"- Résultats bloquants selon la matrice : {len(blocks)}", file=f)
+              print(f"- Version du catalogue KEV : {feed['catalogVersion']}", file=f)
+          sys.exit(int(bool(blocks)))
+          PY
+
+  iac:
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install checkov==3.4.14
+      - name: Scanner Terraform et Kubernetes
+        shell: bash
+        run: |
+          set -o pipefail
+          terraform_status=0
+          kubernetes_status=0
+          checkov -d infra/ --framework terraform --compact --quiet 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || terraform_status=$?
+          checkov -d k8s/ --framework kubernetes --compact --quiet 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || kubernetes_status=$?
+          if [ "$terraform_status" -ne 0 ] || [ "$kubernetes_status" -ne 0 ]; then exit 1; fi
+
+  # Vague 2 : un seul build. Les deux analyses lisent la même archive.
+  build-image:
+    needs: [build-test, sast, secrets, sca, iac]
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
+      tar_sha256: ${{ steps.build.outputs.tar_sha256 }}
+    steps:
+      - *checkout
+      - name: Construire et enregistrer l’image du commit
+        id: build
+        run: |
+          set -euo pipefail
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "nexanotes:$GITHUB_SHA" .
+          docker save -o "$RUNNER_TEMP/image.tar" "nexanotes:$GITHUB_SHA"
+          hash=$(sha256sum "$RUNNER_TEMP/image.tar" | cut -d' ' -f1)
+          echo "tar_sha256=$hash" >> "$GITHUB_OUTPUT"
+          echo "SHA-256 de l’archive de l’image : $hash" >> "$GITHUB_STEP_SUMMARY"
+      - name: Transmettre l’image aux autres jobs
+        id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 7
 
   image-scan:
+    needs: build-image
     runs-on: ubuntu-latest
-    needs: build-test
-
     steps:
-      - name: Récupérer le code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Construire l’image à analyser
-        run: docker build -t nexanotes:${{ github.sha }} .
-
-      - name: Scanner l’image Docker
+      - *checkout
+      - &download_image
+        name: Télécharger l’image construite dans cette exécution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-image.outputs.artifact_id }}
+          path: ${{ runner.temp }}/nexanotes-image
+      - &verify_image
+        name: Vérifier l’empreinte de l’image
+        env:
+          TAR_SHA256: ${{ needs.build-image.outputs.tar_sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/nexanotes-image"
+          printf '%s  image.tar\n' "$TAR_SHA256" | sha256sum -c -
+      - name: Scanner l’archive avec Trivy
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           scan-type: image
-          image-ref: nexanotes:${{ github.sha }}
+          input: ${{ runner.temp }}/nexanotes-image/image.tar
           scanners: vuln,misconfig,secret
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: '1'
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          list-all-pkgs: true
+          format: json
+          output: ${{ runner.temp }}/trivy.json
+          exit-code: '0'
+      - *trivy_gate
 
-      - name: Générer la SBOM de l'image analysée par Trivy
-        id: syft_tp6
-        if: ${{ !cancelled() }}
+  sbom:
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *download_image
+      - *verify_image
+      - name: Générer la SBOM de l’archive avec Syft
+        id: syft
+        shell: bash
         run: |
+          set -euo pipefail
           d="$RUNNER_TEMP/nexanotes-sbom"
           mkdir -p "$d"
-          docker save -o "$d/image.tar" "nexanotes:$GITHUB_SHA"
-          docker run --rm -v "$d:/data:ro" anchore/syft:v1.38.0 \
+          docker run --rm -v "$RUNNER_TEMP/nexanotes-image:/data:ro" anchore/syft:v1.38.0 \
             docker-archive:/data/image.tar -o cyclonedx-json > "$d/sbom.cdx.json"
           jq -e '.bomFormat == "CycloneDX" and (.components | type == "array")' "$d/sbom.cdx.json"
-
           python3 - "$d/sbom.cdx.json" <<'STATS' | tee "$d/inventaire.txt" >> "$GITHUB_STEP_SUMMARY"
           import json, re, sys
           from pathlib import Path
-
-          def normaliser(nom):
-              return re.sub(r"[-_.]+", "-", nom).lower()
-
-          composants = json.loads(Path(sys.argv[1]).read_text())["components"]
-          paquets = {normaliser(c["name"]) for c in composants if c.get("purl", "").startswith("pkg:pypi/")}
-          directs = set()
-          for ligne in Path("requirements.txt").read_text(encoding="utf-8-sig").splitlines():
-              nom = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", ligne)
-              if nom:
-                  directs.add(normaliser(nom[1]))
-
-          autres = sorted(paquets - directs)
+          def norm(name):
+              return re.sub(r"[-_.]+", "-", name).lower()
+          components = json.loads(Path(sys.argv[1]).read_text())["components"]
+          packages = {norm(c["name"]) for c in components if c.get("purl", "").startswith("pkg:pypi/")}
+          direct = {norm(m[1]) for line in Path("requirements.txt").read_text(encoding="utf-8-sig").splitlines()
+                    if (m := re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line))}
+          others = sorted(packages - direct)
           print("### Inventaire NexaNotes")
-          print(f"- Composants dans la SBOM : {len(composants)}")
-          print(f"- Paquets Python distincts : {len(paquets)}")
-          print(f"- Paquets Python absents de requirements.txt : {len(autres)}")
-          print("- Noms de ces paquets : " + (", ".join(autres) or "aucun"))
+          print(f"- Composants dans la SBOM : {len(components)}")
+          print(f"- Paquets Python distincts : {len(packages)}")
+          print(f"- Paquets Python absents de requirements.txt : {len(others)}")
+          print("- Noms de ces paquets : " + (", ".join(others) or "aucun"))
           STATS
-
-      - name: Analyser la SBOM avec Grype
-        if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
+      - name: Vérifier SQLite et appliquer le seuil Grype
+        shell: bash
         run: |
+          set -euo pipefail
+          docker load -i "$RUNNER_TEMP/nexanotes-image/image.tar"
           d="$RUNNER_TEMP/nexanotes-sbom"
           echo 'ignore: []' > "$d/policy-tp6.yaml"
           if [[ "$(date -u +%F)" < "2027-01-08" ]] && docker run --rm --read-only --network none --user 0:0 --entrypoint sh "nexanotes:$GITHUB_SHA" -ec '
@@ -162,9 +274,8 @@ jobs:
           fi
           docker run --rm -v "$d:/data:ro" anchore/grype:v0.104.0 -c /data/policy-tp6.yaml \
             sbom:/data/sbom.cdx.json --fail-on high -o json > "$d/grype.json"
-
-      - name: Publier les résultats du TP 6
-        if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
+      - name: Publier la SBOM et les résultats de Grype
+        if: ${{ !cancelled() && steps.syft.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nexanotes-sbom
@@ -172,74 +283,78 @@ jobs:
             ${{ runner.temp }}/nexanotes-sbom/*.json
             ${{ runner.temp }}/nexanotes-sbom/inventaire.txt
           if-no-files-found: error
+          overwrite: true
 
-  iac:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Récupérer le code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Installer Python 3.12
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Installer Checkov
-        run: python -m pip install checkov==3.4.14
-
-      - name: Scanner Terraform et Kubernetes
-        run: |
-          set -o pipefail
-          set -o pipefail
-          terraform_status=0
-          kubernetes_status=0
-
-          checkov -d infra/ --framework terraform --compact --quiet 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || terraform_status=$?
-          checkov -d k8s/ --framework kubernetes --compact --quiet 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || kubernetes_status=$?
-
-          if [ "$terraform_status" -ne 0 ] || [ "$kubernetes_status" -ne 0 ]; then
-            exit 1
-          fi
-
+  # Vague 3 : lancer l’image seulement après les deux analyses.
   dast:
+    needs: [build-image, image-scan, sbom]
     runs-on: ubuntu-latest
-    needs: image-scan
     timeout-minutes: 15
-
     steps:
-      - name: Récupérer le code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Démarrer NexaNotes
+      - *checkout
+      - *download_image
+      - *verify_image
+      - name: Démarrer l’image analysée
         run: |
-          docker build -t nexanotes:dast .
-          docker run -d --name nexanotes -p 127.0.0.1:5000:5000 nexanotes:dast
-
-      - name: Attendre que NexaNotes réponde
-        run: |
+          set -euo pipefail
+          docker load -i "$RUNNER_TEMP/nexanotes-image/image.tar"
+          docker run -d --name nexanotes -p 127.0.0.1:5000:5000 "nexanotes:$GITHUB_SHA"
           for i in {1..30}; do
-            if curl -fsS --max-time 2 http://127.0.0.1:5000/health; then
-              exit 0
-            fi
+            if curl -fsS --max-time 2 http://127.0.0.1:5000/health; then exit 0; fi
             sleep 1
           done
           docker logs nexanotes
           exit 1
-
-      - name: Lancer ZAP en mode bloquant
+      - name: Lancer la baseline ZAP contre NexaNotes
         run: |
+          set -euo pipefail
           install -d -m 0777 "$RUNNER_TEMP/zap-report"
           install -m 0644 rules.tsv "$RUNNER_TEMP/zap-report/rules.tsv"
-          docker run --rm --network host \
-            -v "$RUNNER_TEMP/zap-report:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t http://127.0.0.1:5000 -I -c rules.tsv -r zap-report.html -J zap-report.json
-
+          docker run --rm --network host -v "$RUNNER_TEMP/zap-report:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://127.0.0.1:5000 \
+            -I -c rules.tsv -r zap-report.html -J zap-report.json
       - name: Publier le rapport ZAP
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zap-bloquant
           path: ${{ runner.temp }}/zap-report/zap-report.*
           if-no-files-found: error
+          overwrite: true
+
+  pipeline-ok:
+    needs: [build-test, sast, secrets, sca, iac, build-image, image-scan, sbom, dast]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Vérifier que chaque contrôle a réussi
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$RESULTS" | jq -r 'to_entries[] | "\(.key) : \(.value.result)"'
+          printf '%s' "$RESULTS" | jq -e 'length > 0 and all(.[]; .result == "success")'
+
+  publish:
+    needs: [build-image, pipeline-ok]
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - *download_image
+      - *verify_image
+      - name: Publier l’image validée dans GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker load -i "$RUNNER_TEMP/nexanotes-image/image.tar"
+          dest="ghcr.io/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA"
+          docker tag "nexanotes:$GITHUB_SHA" "$dest"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker push "$dest"
+          echo "Image publiée : $dest" >> "$GITHUB_STEP_SUMMARY"
