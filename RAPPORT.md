@@ -158,3 +158,25 @@ Sur la PR #6, ZAP 2.17.1 a relevé 3 types d’alertes et 8 occurrences avant co
 | 10049 | Réponse pouvant être mise en cache | Informatif | 3 | Vérifier les données renvoyées et utiliser Cache-Control: no-store pour les notes privées. |
 
 Les URL citées sont /, /robots.txt et /sitemap.xml. ZAP indique 100 % de réponses HTTP 4xx. Les routes /health et /notes ne figurent pas dans les alertes. Les règles 10020 et 10021 seront bloquantes au prochain passage. Aucune alerte de ces deux types ne figure dans ce premier rapport.
+
+### TP 5 - Blocage ZAP (CI #31)
+
+Sur la PR #6, le premier scan en mode observation a réussi lors de
+l’exécution #30. Après le passage en mode bloquant, le job `dast`
+de l’exécution #31 a échoué avec le code de sortie `1`. Le rapport
+`zap-bloquant` recense trois types d’alertes avant correction.
+
+| Règle ZAP | Constat | Risque | Confiance | Occurrences | Correction |
+|---|---|---|---|---:|---|
+| 10038 | En-tête Content-Security-Policy absent | Moyen | Élevée | 2 | Définir une politique CSP adaptée à l’API. |
+| 10063 | En-tête Permissions-Policy absent | Faible | Moyenne | 3 | Désactiver la caméra, le microphone et la géolocalisation, inutiles pour NexaNotes. |
+| 10049 | Réponses pouvant être mises en cache | Informatif | Moyenne | 3 | Envoyer `Cache-Control: no-store` pour éviter la conservation des réponses de l’API. |
+
+La règle bloquante 10038 concernait `/` et `/sitemap.xml`. Ces deux URL
+renvoient une erreur 404 dans NexaNotes. Le correctif ajoute donc les
+en-têtes au niveau de Flask pour couvrir aussi les réponses d’erreur.
+Il ajoute également `X-Frame-Options: DENY` et
+`X-Content-Type-Options: nosniff`.
+
+Le test vérifie les en-têtes sur deux réponses HTTP 200 (`/health` et
+`/notes`) et deux réponses HTTP 404 (`/` et `/sitemap.xml`).
