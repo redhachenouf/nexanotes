@@ -202,3 +202,76 @@ Le scan final a observé deux URL, toutes deux en erreur HTTP 4xx.
 Sa couverture est donc limitée. Le test pytest complète cette vérification
 en contrôlant aussi les en-têtes sur deux routes qui répondent en HTTP 200,
 `/health` et `/notes`.
+
+### TP 6 - Inventaire et premier scan Grype (CI #35)
+
+Sur la [PR #7](https://github.com/redhachenouf/nexanotes/pull/7), Syft a produit
+une SBOM CycloneDX à partir de la même image Debian 13 que celle analysée par
+Trivy. L’artefact `nexanotes-sbom` contient la SBOM, l’inventaire et le rapport Grype.
+
+| Mesure | Résultat |
+|---|---:|
+| Composants CycloneDX | 2 818 |
+| Dont fichiers | 2 701 |
+| Paquets Python distincts | 15 |
+| Présents dans `requirements.txt` | 6 |
+| Absents de `requirements.txt` | 9 |
+
+Les huit dépendances indirectes relevées sont `blinker`, `certifi`,
+`charset-normalizer`, `click`, `idna`, `itsdangerous`, `jinja2` et `markupsafe`.
+Le neuvième paquet est `pip`, l’outil d’installation. La SBOM le retrouve
+dans le Python de l’image et dans l’environnement virtuel de l’application.
+
+Grype a relevé 57 correspondances HIGH et aucune CRITICAL. Ces 57 correspondances
+représentent 16 CVE distinctes réparties sur 21 paquets Debian. Par exemple,
+`CVE-2026-119373` est associée à `libsqlite3-0` en version `3.46.1-7+deb13u2`.
+Pour chacune des 57 correspondances, le rapport indique `wont-fix` et ne fournit
+aucune version corrigée. Le seuil `--fail-on high` a donc bloqué le job avec le code 2.
+
+La configuration Trivy exclut les vulnérabilités sans correctif avec
+`ignore-unfixed: true`. Grype conserve le seuil HIGH, y compris pour ces
+résultats. Les deux contrôles portent sur la même image avec des filtres différents.
+
+Une variante basée sur Python 3.12 Alpine est mise à l’essai sur la PR.
+Son résultat sera documenté après la nouvelle exécution.
+
+### TP 6 - Comparaison Debian et Alpine (CI #36)
+
+| Mesure | Debian 13 · CI #35 | Alpine 3.24.4 · CI #36 |
+|---|---:|---:|
+| Composants CycloneDX | 2 818 | 747 |
+| Paquets Python distincts | 15 | 15 |
+| Paquets Python absents de requirements.txt | 9 | 9 |
+| Correspondances Grype HIGH | 57 | 1 |
+| Correspondances Grype CRITICAL | 0 | 0 |
+
+La CI #36 reste bloquée par CVE-2026-119586. Grype associe cette CVE
+à sqlite-libs 3.54.1-r0 par correspondance CPE avec la base NVD.
+Son rapport ne fournit aucune version corrigée.
+
+L'avis de SQLite (https://sqlite.org/cves.html) concerne la commande
+de récupération du programme sqlite3. La SBOM recense la bibliothèque.
+La CI vérifie donc séparément si l'exécutable est présent dans l'image.
+
+L'exception proposée porte uniquement sur cette CVE, ce paquet APK et
+cette version. Elle est conditionnée à l'absence vérifiée de l'exécutable
+et expire le 8 janvier 2027. Le seuil Grype reste fixé à HIGH.
+
+### TP 6 - Validation finale des scans (CI #37)
+
+Sur la [PR #7](https://github.com/redhachenouf/nexanotes/pull/7), la CI du
+commit `33404da` a réussi en 3 min 56 s. Les rapports `nexanotes-sbom`
+et `zap-bloquant` ont tous les deux été publiés.
+
+La SBOM de l’image Alpine 3.24.4 contient 747 composants, dont 679 fichiers.
+Elle recense 15 paquets Python distincts. Parmi les 9 absents de
+`requirements.txt`, 8 sont des dépendances indirectes et le dernier est `pip`.
+
+Grype compte 30 correspondances actives : 24 Medium, 4 Low et 2 Negligible.
+Aucune n’atteint le seuil HIGH ou CRITICAL. La CI a vérifié l’absence de
+l’exécutable `sqlite3` dans l’image. Une seule correspondance HIGH figure
+dans `ignoredMatches` : `CVE-2026-119586` sur `sqlite-libs 3.54.1-r0`.
+La décision est limitée à cette version et expire le 8 janvier 2027.
+
+Le scan ZAP a également réussi. Il conserve un signalement informatif
+`10049-1` sur `/` et `/robots.txt`, où il a observé la directive `no-store`.

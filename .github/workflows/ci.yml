@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Installer Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Analyser le code avec Semgrep
         run: >
@@ -54,7 +54,7 @@ jobs:
 
       - name: Publier le rapport Semgrep
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: semgrep.sarif
 
@@ -63,7 +63,7 @@ jobs:
 
     steps:
       - name: Récupérer tout l’historique Git
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -77,7 +77,7 @@ jobs:
 
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Scanner les dépendances
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
@@ -95,7 +95,7 @@ jobs:
 
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Construire l’image à analyser
         run: docker build -t nexanotes:${{ github.sha }} .
@@ -110,15 +110,78 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
+      - name: Générer la SBOM de l'image analysée par Trivy
+        id: syft_tp6
+        if: ${{ !cancelled() }}
+        run: |
+          d="$RUNNER_TEMP/nexanotes-sbom"
+          mkdir -p "$d"
+          docker save -o "$d/image.tar" "nexanotes:$GITHUB_SHA"
+          docker run --rm -v "$d:/data:ro" anchore/syft:v1.38.0 \
+            docker-archive:/data/image.tar -o cyclonedx-json > "$d/sbom.cdx.json"
+          jq -e '.bomFormat == "CycloneDX" and (.components | type == "array")' "$d/sbom.cdx.json"
+
+          python3 - "$d/sbom.cdx.json" <<'STATS' | tee "$d/inventaire.txt" >> "$GITHUB_STEP_SUMMARY"
+          import json, re, sys
+          from pathlib import Path
+
+          def normaliser(nom):
+              return re.sub(r"[-_.]+", "-", nom).lower()
+
+          composants = json.loads(Path(sys.argv[1]).read_text())["components"]
+          paquets = {normaliser(c["name"]) for c in composants if c.get("purl", "").startswith("pkg:pypi/")}
+          directs = set()
+          for ligne in Path("requirements.txt").read_text(encoding="utf-8-sig").splitlines():
+              nom = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", ligne)
+              if nom:
+                  directs.add(normaliser(nom[1]))
+
+          autres = sorted(paquets - directs)
+          print("### Inventaire NexaNotes")
+          print(f"- Composants dans la SBOM : {len(composants)}")
+          print(f"- Paquets Python distincts : {len(paquets)}")
+          print(f"- Paquets Python absents de requirements.txt : {len(autres)}")
+          print("- Noms de ces paquets : " + (", ".join(autres) or "aucun"))
+          STATS
+
+      - name: Analyser la SBOM avec Grype
+        if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
+        run: |
+          d="$RUNNER_TEMP/nexanotes-sbom"
+          echo 'ignore: []' > "$d/policy-tp6.yaml"
+          if [[ "$(date -u +%F)" < "2027-01-08" ]] && docker run --rm --read-only --network none --user 0:0 --entrypoint sh "nexanotes:$GITHUB_SHA" -ec '
+            apk info -e sqlite-libs >/dev/null
+            if apk info -e sqlite >/dev/null || command -v sqlite3 >/dev/null; then exit 1; fi
+            found=$(find / -xdev \( -type f -o -type l \) -name sqlite3 -print)
+            test -z "$found"
+          '; then
+            cp .github/grype-sqlite-tp6.yaml "$d/policy-tp6.yaml"
+            echo "SQLite CLI absent. Exception ciblée autorisée pour ce scan." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Exception inactive. Analyse Grype sans exclusion TP 6." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          docker run --rm -v "$d:/data:ro" anchore/grype:v0.104.0 -c /data/policy-tp6.yaml \
+            sbom:/data/sbom.cdx.json --fail-on high -o json > "$d/grype.json"
+
+      - name: Publier les résultats du TP 6
+        if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nexanotes-sbom
+          path: |
+            ${{ runner.temp }}/nexanotes-sbom/*.json
+            ${{ runner.temp }}/nexanotes-sbom/inventaire.txt
+          if-no-files-found: error
+
   iac:
     runs-on: ubuntu-latest
 
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Installer Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -146,7 +209,7 @@ jobs:
 
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Démarrer NexaNotes
         run: |
