@@ -275,3 +275,30 @@ La décision est limitée à cette version et expire le 8 janvier 2027.
 
 Le scan ZAP a également réussi. Il conserve un signalement informatif
 `10049-1` sur `/` et `/robots.txt`, où il a observé la directive `no-store`.
+
+### TP 7 - Publication dans GHCR (CI #41)
+
+Sur la [PR #8](https://github.com/redhachenouf/nexanotes/pull/8), 11 contrôles
+ont réussi et le job de publication a été ignoré, conformément à la règle
+réservant la publication aux push sur `main`.
+
+Après la fusion du commit `53bd95a`, la [CI #41](https://github.com/redhachenouf/nexanotes/actions/runs/48290028730)
+a réussi en **4 min 34 s**. L’image a été construite une seule fois.
+Les jobs suivants ont vérifié l’empreinte de son archive avant de l’utiliser
+pour les analyses, le test dynamique et la publication.
+
+| Contrôle | Résultat sur `main` |
+|---|---|
+| Trivy sur les dépendances | 1 MEDIUM, aucun résultat bloquant |
+| Trivy sur l’image | 11 MEDIUM et 2 LOW, aucun résultat bloquant |
+| Checkov | Terraform : 40 réussis, 0 échec, 1 ignoré. Kubernetes : 88 réussis, 0 échec |
+| SBOM | 747 composants et 15 paquets Python distincts, dont 9 absents de `requirements.txt` |
+| Grype | Absence de l’exécutable `sqlite3` confirmée. Exception ciblée du TP 6 appliquée |
+| ZAP | Job réussi et rapport `zap-bloquant` archivé |
+
+Image publiée par le job `publish` :
+
+`ghcr.io/redhachenouf/nexanotes:sha-53bd95a7281f533b51650aa81ae8349c8c10a2a7`
+
+Le SHA-256 de l’archive `image.tar` utilisée par les jobs est
+`714045b05679d46b4924193558dabd123f132ea7922ef02c6df5af1dd14f6cd2`.
