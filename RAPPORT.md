@@ -180,3 +180,25 @@ Il ajoute également `X-Frame-Options: DENY` et
 
 Le test vérifie les en-têtes sur deux réponses HTTP 200 (`/health` et
 `/notes`) et deux réponses HTTP 404 (`/` et `/sitemap.xml`).
+
+### TP 5 - Résultat après correction (CI #32)
+
+Après le [correctif Flask `508bfd6`](https://github.com/redhachenouf/nexanotes/commit/508bfd6),
+la CI de la [PR #6](https://github.com/redhachenouf/nexanotes/pull/6) a réussi en
+**2 min 24 s**. Les règles bloquantes de ZAP sont restées actives.
+
+| Signalement ZAP | Avant · CI #31 | Après · CI #32 |
+|---|---:|---:|
+| `10038-1` · En-tête Content-Security-Policy absent | 2 occurrences | 0 |
+| `10063-1` · En-tête Permissions-Policy absent | 3 occurrences | 0 |
+| `10049-3` · Réponse pouvant être mise en cache | 3 occurrences | 0 |
+| `10049-1` · Réponse non stockable en cache | 0 | 2 occurrences |
+
+Le rapport final ne contient aucune alerte de risque élevé, moyen ou faible.
+Le seul signalement est informatif. Sur `/` et `/robots.txt`, ZAP a relevé
+la directive `no-store`, ajoutée pour empêcher la mise en cache des réponses.
+
+Le scan final a observé deux URL, toutes deux en erreur HTTP 4xx.
+Sa couverture est donc limitée. Le test pytest complète cette vérification
+en contrôlant aussi les en-têtes sur deux routes qui répondent en HTTP 200,
+`/health` et `/notes`.
