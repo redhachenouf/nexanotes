@@ -110,6 +110,57 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
+      - name: Générer la SBOM de l'image analysée par Trivy
+        id: syft_tp6
+        if: ${{ !cancelled() }}
+        run: |
+          d="$RUNNER_TEMP/nexanotes-sbom"
+          mkdir -p "$d"
+          docker save -o "$d/image.tar" "nexanotes:$GITHUB_SHA"
+          docker run --rm -v "$d:/data:ro" anchore/syft:v1.38.0 \
+            docker-archive:/data/image.tar -o cyclonedx-json > "$d/sbom.cdx.json"
+          jq -e '.bomFormat == "CycloneDX" and (.components | type == "array")' "$d/sbom.cdx.json"
+
+          python3 - "$d/sbom.cdx.json" <<'STATS' | tee "$d/inventaire.txt" >> "$GITHUB_STEP_SUMMARY"
+          import json, re, sys
+          from pathlib import Path
+
+          def normaliser(nom):
+              return re.sub(r"[-_.]+", "-", nom).lower()
+
+          composants = json.loads(Path(sys.argv[1]).read_text())["components"]
+          paquets = {normaliser(c["name"]) for c in composants if c.get("purl", "").startswith("pkg:pypi/")}
+          directs = set()
+          for ligne in Path("requirements.txt").read_text(encoding="utf-8-sig").splitlines():
+              nom = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", ligne)
+              if nom:
+                  directs.add(normaliser(nom[1]))
+
+          autres = sorted(paquets - directs)
+          print("### Inventaire NexaNotes")
+          print(f"- Composants dans la SBOM : {len(composants)}")
+          print(f"- Paquets Python distincts : {len(paquets)}")
+          print(f"- Paquets Python absents de requirements.txt : {len(autres)}")
+          print("- Noms de ces paquets : " + (", ".join(autres) or "aucun"))
+          STATS
+
+      - name: Analyser la SBOM avec Grype
+        if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
+        run: |
+          d="$RUNNER_TEMP/nexanotes-sbom"
+          docker run --rm -v "$d:/data:ro" anchore/grype:v0.104.0 \
+            sbom:/data/sbom.cdx.json --fail-on high -o json > "$d/grype.json"
+
+      - name: Publier les résultats du TP 6
+        if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nexanotes-sbom
+          path: |
+            ${{ runner.temp }}/nexanotes-sbom/*.json
+            ${{ runner.temp }}/nexanotes-sbom/inventaire.txt
+          if-no-files-found: error
+
   iac:
     runs-on: ubuntu-latest
 
