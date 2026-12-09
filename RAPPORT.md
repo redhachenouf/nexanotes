@@ -234,3 +234,25 @@ résultats. Les deux contrôles portent sur la même image avec des filtres diff
 
 Une variante basée sur Python 3.12 Alpine est mise à l’essai sur la PR.
 Son résultat sera documenté après la nouvelle exécution.
+
+### TP 6 - Comparaison Debian et Alpine (CI #36)
+
+| Mesure | Debian 13 · CI #35 | Alpine 3.24.4 · CI #36 |
+|---|---:|---:|
+| Composants CycloneDX | 2 818 | 747 |
+| Paquets Python distincts | 15 | 15 |
+| Paquets Python absents de requirements.txt | 9 | 9 |
+| Correspondances Grype HIGH | 57 | 1 |
+| Correspondances Grype CRITICAL | 0 | 0 |
+
+La CI #36 reste bloquée par CVE-2026-119586. Grype associe cette CVE
+à sqlite-libs 3.54.1-r0 par correspondance CPE avec la base NVD.
+Son rapport ne fournit aucune version corrigée.
+
+L'avis de SQLite (https://sqlite.org/cves.html) concerne la commande
+de récupération du programme sqlite3. La SBOM recense la bibliothèque.
+La CI vérifie donc séparément si l'exécutable est présent dans l'image.
+
+L'exception proposée porte uniquement sur cette CVE, ce paquet APK et
+cette version. Elle est conditionnée à l'absence vérifiée de l'exécutable
+et expire le 8 janvier 2027. Le seuil Grype reste fixé à HIGH.

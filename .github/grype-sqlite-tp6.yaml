@@ -1,0 +1,11 @@
+# TP 6 : cette configuration est utilisée uniquement après vérification
+# de l'absence du programme sqlite3 dans l'image analysée.
+# Réexamen le 2027-01-08. Source : https://sqlite.org/cves.html
+ignore:
+  - vulnerability: CVE-2026-119586
+    namespace: nvd:cpe
+    match-type: cpe-match
+    package:
+      name: sqlite-libs
+      version: "3.54.1-r0"
+      type: apk

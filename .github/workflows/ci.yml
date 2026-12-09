@@ -148,7 +148,19 @@ jobs:
         if: ${{ !cancelled() && steps.syft_tp6.outcome == 'success' }}
         run: |
           d="$RUNNER_TEMP/nexanotes-sbom"
-          docker run --rm -v "$d:/data:ro" anchore/grype:v0.104.0 \
+          echo 'ignore: []' > "$d/policy-tp6.yaml"
+          if [[ "$(date -u +%F)" < "2027-01-08" ]] && docker run --rm --read-only --network none --user 0:0 --entrypoint sh "nexanotes:$GITHUB_SHA" -ec '
+            apk info -e sqlite-libs >/dev/null
+            if apk info -e sqlite >/dev/null || command -v sqlite3 >/dev/null; then exit 1; fi
+            found=$(find / -xdev \( -type f -o -type l \) -name sqlite3 -print)
+            test -z "$found"
+          '; then
+            cp .github/grype-sqlite-tp6.yaml "$d/policy-tp6.yaml"
+            echo "SQLite CLI absent. Exception ciblée autorisée pour ce scan." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Exception inactive. Analyse Grype sans exclusion TP 6." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          docker run --rm -v "$d:/data:ro" anchore/grype:v0.104.0 -c /data/policy-tp6.yaml \
             sbom:/data/sbom.cdx.json --fail-on high -o json > "$d/grype.json"
 
       - name: Publier les résultats du TP 6
