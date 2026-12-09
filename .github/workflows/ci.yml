@@ -209,6 +209,8 @@ jobs:
           printf '%s  image.tar\n' "$TAR_SHA256" | sha256sum -c -
       - name: Scanner l’archive avec Trivy
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        env:
+          TRIVY_IMAGE_CONFIG_SCANNERS: misconfig,secret
         with:
           scan-type: image
           input: ${{ runner.temp }}/nexanotes-image/image.tar

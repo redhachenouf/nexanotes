@@ -275,3 +275,86 @@ La décision est limitée à cette version et expire le 8 janvier 2027.
 
 Le scan ZAP a également réussi. Il conserve un signalement informatif
 `10049-1` sur `/` et `/robots.txt`, où il a observé la directive `no-store`.
+
+### TP 7 - Publication dans GHCR (CI #41)
+
+Sur la [PR #8](https://github.com/redhachenouf/nexanotes/pull/8), 11 contrôles
+ont réussi et le job de publication a été ignoré, conformément à la règle
+réservant la publication aux push sur `main`.
+
+Après la fusion du commit `53bd95a`, la [CI #41](https://github.com/redhachenouf/nexanotes/actions/runs/48290028730)
+a réussi en **4 min 34 s**. L’image a été construite une seule fois.
+Les jobs suivants ont vérifié l’empreinte de son archive avant de l’utiliser
+pour les analyses, le test dynamique et la publication.
+
+| Contrôle | Résultat sur `main` |
+|---|---|
+| Trivy sur les dépendances | 1 MEDIUM, aucun résultat bloquant |
+| Trivy sur l’image | 11 MEDIUM et 2 LOW, aucun résultat bloquant |
+| Checkov | Terraform : 40 réussis, 0 échec, 1 ignoré. Kubernetes : 88 réussis, 0 échec |
+| SBOM | 747 composants et 15 paquets Python distincts, dont 9 absents de `requirements.txt` |
+| Grype | Absence de l’exécutable `sqlite3` confirmée. Exception ciblée du TP 6 appliquée |
+| ZAP | Job réussi et rapport `zap-bloquant` archivé |
+
+Image publiée par le job `publish` :
+
+`ghcr.io/redhachenouf/nexanotes:sha-53bd95a7281f533b51650aa81ae8349c8c10a2a7`
+
+Le SHA-256 de l’archive `image.tar` utilisée par les jobs est
+`714045b05679d46b4924193558dabd123f132ea7922ef02c6df5af1dd14f6cd2`.
+
+### TP 7 - Test de blocage (CI #43)
+
+Sur la [PR de test #10](https://github.com/redhachenouf/nexanotes/pull/10),
+le commit `6d22698` ajoute une clé fictive et un fichier de dépendances de test.
+La [CI #43](https://github.com/redhachenouf/nexanotes/actions/runs/48304412113)
+montre les résultats suivants.
+
+| Contrôle | Résultat observé |
+|---|---|
+| `secrets` | Gitleaks détecte une clé fictive avec la règle `generic-api-key` dans `tp7-fixtures/partner.py`, ligne 1. Le journal masque sa valeur. |
+| `sca` | Trivy détecte `CVE-2020-14343` sur `pyyaml==5.3.1`. La sévérité est `CRITICAL` et la version corrigée indiquée est `5.4`. |
+| `pipeline-ok` | Le contrôle final échoue. La protection de `main` bloque la fusion. |
+
+Les jobs `build-test`, `sast` et `iac` ont réussi. Les échecs de la première
+vague ont empêché la construction de l’image et les étapes `image-scan`,
+`sbom` et `dast`. Le job `publish` est réservé aux push sur `main`.
+
+### TP 7 - Semgrep et Checkov sur la branche piege
+
+Sur la [PR #10](https://github.com/redhachenouf/nexanotes/pull/10),
+le SAST a repéré la concaténation SQL dans un exemple utilisant un curseur fictif.
+La [CI #45](https://github.com/redhachenouf/nexanotes/actions/runs/48305474331)
+a signalé une ERROR et une WARNING. La règle bloquante est
+`rules.sqli-string-concat`, dans `tp7-fixtures/cas_semgrep.py` à la ligne 11.
+
+| Analyse de la CI #47 | Réussis | Échecs | Ignorés | Preuve |
+|---|---:|---:|---:|---|
+| Terraform | 45 | 1 | 1 | `CKV_AWS_24` sur `aws_security_group.tp7_ssh`, dans `infra/tp7-fixtures/ssh.tf`, lignes 5 à 22. Le groupe autorise SSH depuis toute adresse IPv4. |
+| Kubernetes | 153 | 11 | 0 | Parmi les onze échecs du modèle `PodTemplate.nexanotes.tp7-checkov`, `CKV_K8S_16` détecte le mode privilégié. |
+
+La [CI #46](https://github.com/redhachenouf/nexanotes/actions/runs/48307348762)
+avait déjà détecté le cas Kubernetes. Pour le groupe Terraform, le premier essai
+avec `count = 0` ne déclenchait pas le contrôle SSH. Une précondition fixée à
+`false` a permis l'analyse tout en empêchant la création du groupe.
+
+Sur le commit `7e45b5c`, la [CI #47](https://github.com/redhachenouf/nexanotes/actions/runs/48308299224)
+a bloqué la PR en 49 secondes. Le job `build-test` a réussi. Les jobs `sast`,
+`secrets`, `sca`, `iac` et `pipeline-ok` ont échoué. Le scan SCA a compté
+un résultat MEDIUM et un CRITICAL, dont un seul bloquant. La construction de
+l'image, son scan, la SBOM et ZAP ont été ignorés. Aucune image n'a été publiée.
+
+### TP 7 - Blocage de l’image root (CI #49)
+
+Les échecs de la première vague ont empêché le job habituel `image-scan`
+de démarrer sur la PR #10. Le job indépendant `tp7-image-temoin` a donc
+testé la même matrice Trivy sur deux images contenant uniquement du texte.
+
+Avec le contrôle de configuration activé, Trivy n’a signalé aucune alerte
+`DS-0002` pour l’UID `10001`. Pour l’image `root.tar`, il a détecté
+`DS-0002` en sévérité `HIGH`. La matrice a bloqué le job avec le code `1`.
+
+[Voir la preuve dans la CI #49](https://github.com/redhachenouf/nexanotes/actions/runs/48314067997/job/148338623588#step:8:55).
+
+La [PR de test #10](https://github.com/redhachenouf/nexanotes/pull/10)
+a été fermée sans fusion. La branche distante `piege` a ensuite été supprimée.
