@@ -147,3 +147,14 @@ Le total initial Kubernetes reste à relever dans le log complet de la CI #19. L
 - SBOM : nombre de composants, dont transitifs, et composant le plus surprenant : à compléter.
 - Branche piège : quel job a arrêté chaque faille ?
 - Mini-audit : non-conformités trouvées et corrections proposées : à compléter.
+### TP 5 - Observation ZAP (CI #30)
+
+Sur la PR #6, ZAP 2.17.1 a relevé 3 types d’alertes et 8 occurrences avant correction. Aucune alerte de gravité élevée. Le rapport HTML ne donne pas la confiance de ces alertes.
+
+| Règle | Alerte | Risque | Occurrences | Correction envisagée |
+|---|---|---|---:|---|
+| 10038 | Content-Security-Policy absent | Moyen | 2 | Définir une CSP restrictive sur toutes les réponses. |
+| 10063 | Permissions-Policy absent | Faible | 3 | Désactiver la caméra, le micro et la géolocalisation, inutiles pour NexaNotes. |
+| 10049 | Réponse pouvant être mise en cache | Informatif | 3 | Vérifier les données renvoyées et utiliser Cache-Control: no-store pour les notes privées. |
+
+Les URL citées sont /, /robots.txt et /sitemap.xml. ZAP indique 100 % de réponses HTTP 4xx. Les routes /health et /notes ne figurent pas dans les alertes. Les règles 10020 et 10021 seront bloquantes au prochain passage. Aucune alerte de ces deux types ne figure dans ce premier rapport.
