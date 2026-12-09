@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: PodTemplate
+metadata:
+  name: tp7-checkov
+  namespace: nexanotes
+template:
+  spec:
+    automountServiceAccountToken: false
+    containers:
+      - name: exemple
+        image: example.invalid/tp7/fixture:1
+        imagePullPolicy: Never
+        securityContext:
+          privileged: true
