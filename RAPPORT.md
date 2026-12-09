@@ -256,3 +256,22 @@ La CI vérifie donc séparément si l'exécutable est présent dans l'image.
 L'exception proposée porte uniquement sur cette CVE, ce paquet APK et
 cette version. Elle est conditionnée à l'absence vérifiée de l'exécutable
 et expire le 8 janvier 2027. Le seuil Grype reste fixé à HIGH.
+
+### TP 6 - Validation finale des scans (CI #37)
+
+Sur la [PR #7](https://github.com/redhachenouf/nexanotes/pull/7), la CI du
+commit `33404da` a réussi en 3 min 56 s. Les rapports `nexanotes-sbom`
+et `zap-bloquant` ont tous les deux été publiés.
+
+La SBOM de l’image Alpine 3.24.4 contient 747 composants, dont 679 fichiers.
+Elle recense 15 paquets Python distincts. Parmi les 9 absents de
+`requirements.txt`, 8 sont des dépendances indirectes et le dernier est `pip`.
+
+Grype compte 30 correspondances actives : 24 Medium, 4 Low et 2 Negligible.
+Aucune n’atteint le seuil HIGH ou CRITICAL. La CI a vérifié l’absence de
+l’exécutable `sqlite3` dans l’image. Une seule correspondance HIGH figure
+dans `ignoredMatches` : `CVE-2026-119586` sur `sqlite-libs 3.54.1-r0`.
+La décision est limitée à cette version et expire le 8 janvier 2027.
+
+Le scan ZAP a également réussi. Il conserve un signalement informatif
+`10049-1` sur `/` et `/robots.txt`, où il a observé la directive `no-store`.
