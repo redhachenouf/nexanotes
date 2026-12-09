@@ -202,3 +202,35 @@ Le scan final a observé deux URL, toutes deux en erreur HTTP 4xx.
 Sa couverture est donc limitée. Le test pytest complète cette vérification
 en contrôlant aussi les en-têtes sur deux routes qui répondent en HTTP 200,
 `/health` et `/notes`.
+
+### TP 6 - Inventaire et premier scan Grype (CI #35)
+
+Sur la [PR #7](https://github.com/redhachenouf/nexanotes/pull/7), Syft a produit
+une SBOM CycloneDX à partir de la même image Debian 13 que celle analysée par
+Trivy. L’artefact `nexanotes-sbom` contient la SBOM, l’inventaire et le rapport Grype.
+
+| Mesure | Résultat |
+|---|---:|
+| Composants CycloneDX | 2 818 |
+| Dont fichiers | 2 701 |
+| Paquets Python distincts | 15 |
+| Présents dans `requirements.txt` | 6 |
+| Absents de `requirements.txt` | 9 |
+
+Les huit dépendances indirectes relevées sont `blinker`, `certifi`,
+`charset-normalizer`, `click`, `idna`, `itsdangerous`, `jinja2` et `markupsafe`.
+Le neuvième paquet est `pip`, l’outil d’installation. La SBOM le retrouve
+dans le Python de l’image et dans l’environnement virtuel de l’application.
+
+Grype a relevé 57 correspondances HIGH et aucune CRITICAL. Ces 57 correspondances
+représentent 16 CVE distinctes réparties sur 21 paquets Debian. Par exemple,
+`CVE-2026-119373` est associée à `libsqlite3-0` en version `3.46.1-7+deb13u2`.
+Pour chacune des 57 correspondances, le rapport indique `wont-fix` et ne fournit
+aucune version corrigée. Le seuil `--fail-on high` a donc bloqué le job avec le code 2.
+
+La configuration Trivy exclut les vulnérabilités sans correctif avec
+`ignore-unfixed: true`. Grype conserve le seuil HIGH, y compris pour ces
+résultats. Les deux contrôles portent sur la même image avec des filtres différents.
+
+Une variante basée sur Python 3.12 Alpine est mise à l’essai sur la PR.
+Son résultat sera documenté après la nouvelle exécution.
