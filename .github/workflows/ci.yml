@@ -209,6 +209,8 @@ jobs:
           printf '%s  image.tar\n' "$TAR_SHA256" | sha256sum -c -
       - name: Scanner l’archive avec Trivy
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        env:
+          TRIVY_IMAGE_CONFIG_SCANNERS: misconfig,secret
         with:
           scan-type: image
           input: ${{ runner.temp }}/nexanotes-image/image.tar
@@ -358,3 +360,88 @@ jobs:
           trap 'docker logout ghcr.io >/dev/null' EXIT
           docker push "$dest"
           echo "Image publiée : $dest" >> "$GITHUB_STEP_SUMMARY"
+
+  tp7-image-temoin:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'piege' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - name: Préparer deux images contenant uniquement un fichier texte
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/tp7-image"
+          mkdir -p "$d/contexte"
+          printf '%s\n' 'Temoin du TP 7' > "$d/contexte/tp7.txt"
+          for utilisateur in root 10001; do
+            printf '%s\n' 'FROM scratch' 'COPY tp7.txt /tp7.txt' "USER $utilisateur" > "$d/contexte/Dockerfile"
+            docker build -t "tp7-temoin:$utilisateur" "$d/contexte"
+            docker save -o "$d/$utilisateur.tar" "tp7-temoin:$utilisateur"
+          done
+      - name: Scanner le témoin root avec le réglage initial
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/tp7-image/root.tar
+          scanners: vuln,misconfig,secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          list-all-pkgs: true
+          format: json
+          output: ${{ runner.temp }}/tp7-avant.json
+          exit-code: '0'
+      - name: Scanner le témoin non-root avec le contrôle activé
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        env:
+          TRIVY_IMAGE_CONFIG_SCANNERS: misconfig,secret
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/tp7-image/10001.tar
+          scanners: vuln,misconfig,secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          list-all-pkgs: true
+          format: json
+          output: ${{ runner.temp }}/tp7-nonroot.json
+          exit-code: '0'
+      - name: Scanner le témoin root avec le contrôle activé
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        env:
+          TRIVY_IMAGE_CONFIG_SCANNERS: misconfig,secret
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/tp7-image/root.tar
+          scanners: vuln,misconfig,secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          list-all-pkgs: true
+          format: json
+          output: ${{ runner.temp }}/trivy.json
+          exit-code: '0'
+
+      - name: Relever les détections de DS-0002
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          compter() {
+            jq '[.Results[]?.Misconfigurations[]? | select((.ID == "DS-0002" or .ID == "AVD-DS-0002" or .AVDID == "AVD-DS-0002") and .Status == "FAIL" and .Severity == "HIGH")] | length' "$1"
+          }
+          avant=$(compter tp7-avant.json)
+          nonroot=$(compter tp7-nonroot.json)
+          root=$(compter trivy.json)
+          {
+            echo "### Test de la règle DS-0002"
+            echo "| Image | Configuration d’image contrôlée | Détections HIGH de DS-0002 |"
+            echo "|---|---|---:|"
+            echo "| root | Réglage initial | $avant |"
+            echo "| UID 10001 | Activée | $nonroot |"
+            echo "| root | Activée | $root |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( nonroot != 0 || root == 0 )); then
+            echo "::error::Les témoins n'ont pas donné les résultats attendus."
+            exit 1
+          fi
+      - *trivy_gate
